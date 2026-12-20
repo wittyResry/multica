@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ShieldAlert, Check, X } from "@multica/ui/icons";
+import { Shield, Check, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   findPendingOmnigentApprovals,
@@ -60,7 +60,7 @@ export function OmnigentApprovalBanner({
             className="flex flex-wrap items-center justify-between gap-2"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              <Shield className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
               <div className="min-w-0">
                 <div className="font-medium text-foreground">
                   Omnigent Approval Required
