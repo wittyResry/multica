@@ -494,6 +494,7 @@ var SupportedTypes = []string{
 	"devin",
 	"zeroclaw",
 	"museapp",
+	"omnigent",
 	"zcode",
 }
 
@@ -614,6 +615,8 @@ func New(agentType string, cfg Config) (Backend, error) {
 		return &zeroclawBackend{cfg: cfg}, nil
 	case "museapp":
 		return &museappBackend{cfg: cfg}, nil
+	case "omnigent":
+		return &omnigentBackend{cfg: cfg}, nil
 	case "zcode":
 		return &zcodeBackend{cfg: cfg}, nil
 	default:
@@ -668,6 +671,7 @@ var launchHeaders = map[string]string{
 	"muse":        "muse serve (msp)",
 	"zeroclaw":    "zeroclaw acp",
 	"museapp":     "museapp (remote receptionist)",
+	"omnigent":    "omnigent (/v1/sessions remote engine)",
 	"zcode":       "zcode app-server",
 }
 

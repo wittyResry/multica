@@ -1,0 +1,64 @@
+# Unified Multi-Model LiteLLM Gateway Configuration
+# Adapted from gene-agent's gateway alias pattern, extended with per-provider
+# RPM/TPM throttling and multi-vendor routing for 100s–1,000s concurrent agents.
+
+general_settings:
+  store_model_in_db: true
+  store_prompts_in_spend_logs: false
+
+litellm_settings:
+  drop_params: true
+  num_retries: 2
+  request_timeout: 180
+  fallbacks:
+    - {"fusion-default": ["fusion-pro", "fusion-deepseek"]}
+    - {"fusion-codex": ["fusion-default"]}
+
+model_list:
+  # Primary coding & orchestration tier (Claude Sonnet)
+  - model_name: fusion-default
+    litellm_params:
+      model: anthropic/claude-sonnet-4-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+      rpm: 400
+      tpm: 800000
+
+  # Fast triage, research, and low-cost sub-agent tier
+  - model_name: fusion-fast
+    litellm_params:
+      model: anthropic/claude-haiku-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      rpm: 1000
+      tpm: 1500000
+
+  # Complex architecture & hard debugging tier (Claude Opus)
+  - model_name: fusion-pro
+    litellm_params:
+      model: anthropic/claude-opus-4-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+      rpm: 150
+      tpm: 400000
+
+  # Cross-vendor implementation / review tier (OpenAI Codex / GPT-5)
+  - model_name: fusion-codex
+    litellm_params:
+      model: openai/gpt-5.3-codex
+      api_key: os.environ/OPENAI_API_KEY
+      rpm: 400
+      tpm: 1000000
+
+  # Gemini high-context analysis / cross-review tier
+  - model_name: fusion-gemini
+    litellm_params:
+      model: gemini/gemini-2.5-pro
+      api_key: os.environ/GEMINI_API_KEY
+      rpm: 300
+      tpm: 1000000
+
+  # High-volume economical coding / batch tier (DeepSeek)
+  - model_name: fusion-deepseek
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY
+      rpm: 600
+      tpm: 1200000

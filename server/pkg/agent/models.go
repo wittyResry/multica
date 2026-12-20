@@ -374,6 +374,13 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// model selection to consume one. An empty list keeps manual entry
 		// available without spawning anything.
 		return Catalog{Models: []Model{}}, nil
+	case "omnigent":
+		// Omnigent exposes registered agents via GET /v1/agents and accepts
+		// `agent:<name>`, `agent:<name>@<model>`, or raw LLM model overrides
+		// in ExecOptions.Model. Discover registered agents dynamically when
+		// MULTICA_OMNIGENT_ENDPOINT is configured; degrade cleanly to an empty
+		// catalog when unreachable so manual entry still works.
+		return discoverOmnigentCatalog(ctx), nil
 	case "zcode":
 		// ZCode has no model-catalog command or RPC — the catalog lives only
 		// inside a running session's snapshot (settings.model.available,

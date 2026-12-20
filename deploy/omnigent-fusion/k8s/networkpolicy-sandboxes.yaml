@@ -1,0 +1,59 @@
+# Sandbox Network Isolation Policy (extracted & generalized from gene-agent).
+# Enforces default-deny ingress on managed agent sandboxes and restricts egress
+# strictly to DNS, the Omnigent control plane, LiteLLM gateway, and public internet
+# (blocking RFC1918 private networks, loopback, and cloud metadata 169.254.169.254).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omnigent-sandbox-isolation
+  namespace: omnigent-sandboxes
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    # 1. Cluster DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. Omnigent control plane (outbound WS tunnel + MCP Gateway)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: multica-fusion
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omnigent
+      ports:
+        - protocol: TCP
+          port: 6767
+    # 3. LiteLLM model gateway
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: multica-fusion
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: litellm
+      ports:
+        - protocol: TCP
+          port: 4000
+    # 4. Public internet only (explicitly excluding private & metadata CIDRs)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              - 127.0.0.0/8

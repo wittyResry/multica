@@ -183,6 +183,7 @@ var (
 		"muse":          "muse",
 		"zeroclaw":      "zeroclaw",
 		"museapp":       "museapp",
+		"omnigent":      "omnigent",
 		"zcode":         "zcode",
 		"multica_agent": "multica_agent",
 		"openclaw":      "openclaw",

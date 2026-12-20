@@ -1,0 +1,176 @@
+# Multica (Command Center) + Omnigent 0.26 (Governed Execution Engine) + LiteLLM
+# Production-oriented reference fusion topology for 100s–1,000s of continuous agents.
+#
+# Architecture:
+#   - Multica Control Plane (Postgres 17 + Redis 7 + Go Server + Next.js Web)
+#   - Sharded Remote Proxy Daemons (multica-daemon-shard-a / shard-b) -> zero local disk/CLI load,
+#     eliminating single-runtime LockRuntimeClaimCapacity contention
+#   - Nginx Consistent-Hash Sticky Router -> eliminates Omnigent multi-replica WrongReplicaError
+#   - Omnigent 0.26 Server Replicas -> OS sandbox + L7 secretless egress + CEL + cost_budget + MCP Gateway
+#   - LiteLLM Unified Multi-Model Gateway -> Claude / Codex(GPT) / Gemini / DeepSeek aliases + RPM/TPM limits
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-multica}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-multica_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-multica}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-multica}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "1gb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    restart: unless-stopped
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-fusion-master-change-me}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      - ./litellm-config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  omnigent-a:
+    image: ${OMNIGENT_IMAGE:-ghcr.io/omnigent-ai/omnigent:0.26}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+    environment:
+      OMNIGENT_CONFIG: /etc/omnigent/config.yaml
+      OMNIGENT_DATABASE_URL: ${OMNIGENT_DATABASE_URL:-postgresql+psycopg://multica:multica_dev_password@postgres:5432/omnigent}
+      OMNIGENT_FEATURES: spaces,workflows,serving_capacity,automation_overlap_queue
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-fusion-master-change-me}
+      MULTICA_MCP_TOKEN: ${MULTICA_MCP_TOKEN:-}
+    volumes:
+      - ./omnigent-config.yaml:/etc/omnigent/config.yaml:ro
+      - ./agents:/etc/omnigent/agents:ro
+
+  omnigent-b:
+    image: ${OMNIGENT_IMAGE:-ghcr.io/omnigent-ai/omnigent:0.26}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+    environment:
+      OMNIGENT_CONFIG: /etc/omnigent/config.yaml
+      OMNIGENT_DATABASE_URL: ${OMNIGENT_DATABASE_URL:-postgresql+psycopg://multica:multica_dev_password@postgres:5432/omnigent}
+      OMNIGENT_FEATURES: spaces,workflows,serving_capacity,automation_overlap_queue
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-fusion-master-change-me}
+      MULTICA_MCP_TOKEN: ${MULTICA_MCP_TOKEN:-}
+    volumes:
+      - ./omnigent-config.yaml:/etc/omnigent/config.yaml:ro
+      - ./agents:/etc/omnigent/agents:ro
+
+  omnigent-router:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - omnigent-a
+      - omnigent-b
+    volumes:
+      - ./nginx-omnigent-hash.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:6767:6767"
+
+  multica-server:
+    build:
+      context: ../../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-multica}:${POSTGRES_PASSWORD:-multica_dev_password}@postgres:5432/${POSTGRES_DB:-multica}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-32-byte-random-secret}
+      PORT: "8080"
+      # Phase 3 parallel Autopilot scheduler tuning:
+      MULTICA_SCHEDULER_SCOPE_CONCURRENCY: ${MULTICA_SCHEDULER_SCOPE_CONCURRENCY:-16}
+      MULTICA_SCHEDULER_SCOPE_JITTER_MS: ${MULTICA_SCHEDULER_SCOPE_JITTER_MS:-2500}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Logical Runtime Shard A (coding / polly pool)
+  multica-daemon-shard-a:
+    build:
+      context: ../../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - multica-server
+      - omnigent-router
+    entrypoint: ["multica", "daemon", "start", "--foreground"]
+    environment:
+      MULTICA_SERVER_URL: http://multica-server:8080
+      MULTICA_DAEMON_TOKEN: ${MULTICA_DAEMON_TOKEN:-}
+      MULTICA_MAX_CONCURRENT_TASKS: ${SHARD_A_CONCURRENCY:-250}
+      MULTICA_OMNIGENT_ENDPOINT: http://omnigent-router:6767
+      MULTICA_OMNIGENT_CLIENT_ID: ${OMNIGENT_CLIENT_ID:-}
+      MULTICA_OMNIGENT_CLIENT_SECRET: ${OMNIGENT_CLIENT_SECRET:-}
+      MULTICA_OMNIGENT_TOKEN: ${OMNIGENT_STATIC_TOKEN:-}
+      MULTICA_OMNIGENT_AGENT_NAME: coder-polly
+      MULTICA_OMNIGENT_HOST_TYPE: managed
+      MULTICA_OMNIGENT_SANDBOX_PROVIDER: agent_sandbox
+      MULTICA_OMNIGENT_MAX_COST_USD: ${OMNIGENT_MAX_COST_USD:-5.0}
+      MULTICA_OMNIGENT_ASK_THRESHOLDS_USD: ${OMNIGENT_ASK_THRESHOLDS_USD:-2.5}
+      MULTICA_OMNIGENT_ARCHIVE_ON_COMPLETE: "true"
+      MULTICA_OMNIGENT_SHARD: shard-a
+
+  # Logical Runtime Shard B (review / research / autopilot pool)
+  multica-daemon-shard-b:
+    build:
+      context: ../../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - multica-server
+      - omnigent-router
+    entrypoint: ["multica", "daemon", "start", "--foreground"]
+    environment:
+      MULTICA_SERVER_URL: http://multica-server:8080
+      MULTICA_DAEMON_TOKEN: ${MULTICA_DAEMON_TOKEN:-}
+      MULTICA_MAX_CONCURRENT_TASKS: ${SHARD_B_CONCURRENCY:-250}
+      MULTICA_OMNIGENT_ENDPOINT: http://omnigent-router:6767
+      MULTICA_OMNIGENT_CLIENT_ID: ${OMNIGENT_CLIENT_ID:-}
+      MULTICA_OMNIGENT_CLIENT_SECRET: ${OMNIGENT_CLIENT_SECRET:-}
+      MULTICA_OMNIGENT_TOKEN: ${OMNIGENT_STATIC_TOKEN:-}
+      MULTICA_OMNIGENT_AGENT_NAME: coder-polly
+      MULTICA_OMNIGENT_HOST_TYPE: managed
+      MULTICA_OMNIGENT_SANDBOX_PROVIDER: agent_sandbox
+      MULTICA_OMNIGENT_MAX_COST_USD: ${OMNIGENT_MAX_COST_USD:-3.0}
+      MULTICA_OMNIGENT_ARCHIVE_ON_COMPLETE: "true"
+      MULTICA_OMNIGENT_SHARD: shard-b
+
+volumes:
+  pg_data:
+  redis_data:

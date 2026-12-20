@@ -40,6 +40,7 @@ var managedMcpSupport = map[string]bool{
 	"droid":    false, // refuses to start with a managed set
 	"muse":     false, // has no MCP channel; the set is dropped
 	"museapp":  false, // remote worker; the set is dropped
+	"omnigent": false, // remote execution engine; MCP is governed by Omnigent's MCP Gateway
 	"zeroclaw": false, // its ACP server never reads params.mcpServers
 }
 

@@ -362,6 +362,16 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			Model:   strings.TrimSpace(os.Getenv("MULTICA_MUSEAPP_MODEL")),
 		}
 	}
+	// omnigent is a remote governed execution engine reached over /v1/sessions
+	// + SSE. There is no local CLI binary to discover; advertise it whenever
+	// MULTICA_OMNIGENT_ENDPOINT is configured and verify reachability via
+	// GET /v1/info in probeBuiltinRuntime.
+	if strings.TrimSpace(os.Getenv("MULTICA_OMNIGENT_ENDPOINT")) != "" {
+		agents["omnigent"] = AgentEntry{
+			Command: "omnigent",
+			Model:   strings.TrimSpace(os.Getenv("MULTICA_OMNIGENT_MODEL")),
+		}
+	}
 	if e, ok := probe("MULTICA_ZCODE_PATH", "zcode", "MULTICA_ZCODE_MODEL"); ok {
 		agents["zcode"] = e
 	} else if strings.TrimSpace(os.Getenv("MULTICA_ZCODE_PATH")) == "" {

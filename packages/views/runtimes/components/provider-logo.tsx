@@ -421,6 +421,29 @@ function ZCodeLogo({ className }: { className: string }) {
   );
 }
 
+// Omnigent meta-harness mark: interconnected diamond orchestration mesh rendered
+// with currentColor so it stays crisp across light and dark themes.
+function OmnigentLogo({ className }: { className: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <polygon points="12 2.5 21 12 12 21.5 3 12" />
+      <circle cx="12" cy="12" r="2.75" />
+      <path d="M12 2.5v6.75" />
+      <path d="M12 14.75v6.75" />
+      <path d="M3 12h6.25" />
+      <path d="M14.75 12H21" />
+    </svg>
+  );
+}
+
 export function ProviderLogo({
   provider,
   className = "h-4 w-4",
@@ -481,6 +504,8 @@ export function ProviderLogo({
       return <MuseLogo className={className} />;
     case "museapp":
       return <MuseAppLogo className={className} />;
+    case "omnigent":
+      return <OmnigentLogo className={className} />;
     case "dsh":
       return <DshLogo className={className} />;
     case "dim":

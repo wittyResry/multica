@@ -1,0 +1,35 @@
+# Multi-Model Coding & Cross-Vendor Review AgentSpec (Polly Pattern)
+# Designed to be driven by Multica tasks via Omnigent 0.26 /v1/sessions.
+name: coder-polly
+description: >-
+  Multi-model engineering supervisor that plans tasks, delegates implementation
+  and cross-vendor code review across heterogeneous models, and reports status
+  back to Multica via the governed MCP Gateway.
+
+harness: claude-sdk
+llm:
+  model: fusion-default
+
+capabilities:
+  spawn: true
+  smart_routing_harness: auto
+
+tools:
+  mcp:
+    - service: multica
+  agents:
+    - name: implementer-claude
+      harness: claude-sdk
+      llm:
+        model: fusion-default
+      description: Primary code implementer using Claude Sonnet/Opus.
+    - name: implementer-codex
+      harness: codex
+      llm:
+        model: fusion-codex
+      description: Secondary code implementer / cross-vendor reviewer using Codex.
+    - name: researcher-fast
+      harness: claude-sdk
+      llm:
+        model: fusion-fast
+      description: Fast low-cost codebase explorer and test log triager.

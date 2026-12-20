@@ -2803,6 +2803,10 @@ func (d *Daemon) probeBuiltinRuntime(ctx context.Context, name string, entry Age
 		version, reason, verdict := d.probeMuseAppReceptionist(ctx)
 		return builtinProbeResult{version: version, reason: reason, verdict: verdict}
 	}
+	if name == "omnigent" {
+		version, reason, verdict := d.probeOmnigentServer(ctx)
+		return builtinProbeResult{version: version, reason: reason, verdict: verdict}
+	}
 	var (
 		lastErr  error
 		attempts int
@@ -3049,6 +3053,22 @@ func (d *Daemon) probeMuseAppReceptionist(ctx context.Context) (string, string, 
 	}
 	d.setAgentVersion("museapp", version)
 	return version, "", builtinProbeOK
+}
+
+// probeOmnigentServer is the omnigent equivalent of CLI version detection.
+// Reachability and version come from GET /v1/info on MULTICA_OMNIGENT_ENDPOINT.
+func (d *Daemon) probeOmnigentServer(ctx context.Context) (string, string, builtinProbeVerdict) {
+	endpoint := strings.TrimSpace(os.Getenv("MULTICA_OMNIGENT_ENDPOINT"))
+	if endpoint == "" {
+		return "", "MULTICA_OMNIGENT_ENDPOINT is not set", builtinProbeUnavailable
+	}
+	info, err := agent.ProbeOmnigentServer(ctx, endpoint)
+	if err != nil {
+		d.logger.Warn("skip registering runtime: omnigent server probe failed", "error", err)
+		return "", err.Error(), builtinProbeUnavailable
+	}
+	d.setAgentVersion("omnigent", info.Version)
+	return info.Version, "", builtinProbeOK
 }
 
 // detectBuiltinRuntimes probes configured CLIs with bounded concurrency and
@@ -7684,7 +7704,7 @@ func providerDisplayName(name string) string {
 // was run for 1.5.2.
 func providerNeedsInlineSystemPrompt(provider string) bool {
 	switch provider {
-	case "openclaw", "kimi", "traecli", "qwenpaw":
+	case "openclaw", "kimi", "traecli", "qwenpaw", "omnigent":
 		return true
 	default:
 		return false

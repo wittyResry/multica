@@ -167,8 +167,8 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	// in a custom profile. Reject it here with 400 instead of letting
 	// it hit the DB CHECK constraint (which doesn't list museapp) and
 	// return a confusing 500.
-	if req.RuntimeType == "museapp" {
-		writeError(w, http.StatusBadRequest, "runtime_type 'museapp' is a builtin backend and cannot be used for custom profiles; create a builtin museapp agent instead")
+	if req.RuntimeType == "museapp" || req.RuntimeType == "omnigent" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("runtime_type '%s' is a builtin remote backend and cannot be used for custom profiles; create a builtin %s agent instead", req.RuntimeType, req.RuntimeType))
 		return
 	}
 	family, supported := agent.RuntimeProtocolFamily(req.RuntimeType)

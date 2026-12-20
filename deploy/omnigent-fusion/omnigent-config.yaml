@@ -1,0 +1,64 @@
+# Omnigent 0.26 Execution Engine configuration for Multica Fusion.
+# Zero changes to Omnigent core source code required.
+
+server:
+  host: 0.0.0.0
+  port: 6767
+
+# Unified LiteLLM gateway (extracted from gene-agent pattern, upgraded for multi-model routing)
+providers:
+  fusion-gateway:
+    kind: gateway
+    default: true
+    base_url: http://litellm:4000
+    api_key_env: LITELLM_API_KEY
+    anthropic:
+      path: /v1/messages
+      default_model: fusion-default
+    openai:
+      path: /v1
+      wire_api: responses
+      default_model: fusion-codex
+
+# Phase 3: Managed Cloud Sandbox Pool + Fast Batch Reclamation
+sandbox:
+  provider: agent_sandbox
+  namespace: omnigent-sandboxes
+  pod_ready_timeout_s: 120
+  # Keep a warm pool of pre-booted sandbox pods to drop cold starts from ~25s to <2s
+  warm_pool:
+    enabled: true
+    min_ready: 10
+    max_ready: 50
+  # Automated batch tasks are archived by Multica immediately on completion;
+  # reaper reclaims archived sandboxes promptly instead of holding pods for 30m.
+  reaper:
+    enabled: true
+    sweep_interval_s: 30
+    stop_on_archive: true
+    idle_ttl_s: 900
+
+# Upward Collaboration Seam: Mount Multica's /w/{slug}/mcp inside Omnigent's MCP Gateway
+# so every Issue/Comment/Doc mutation passes through Omnigent CEL + cost_budget policies.
+mcp_registry:
+  services:
+    multica:
+      transport: streamable_http
+      url: http://multica-server:8080/mcp
+      auth:
+        type: bearer
+        token_env: MULTICA_MCP_TOKEN
+
+# Server-wide baseline safety guardrails (Multica additionally injects per-task cost_budget)
+default_policies:
+  - name: block_destructive_shell
+    type: python
+    handler: omnigent.policies.builtins.cel.cel_policy
+    factory_params:
+      expression: >-
+        event.type == "tool_call" &&
+        event.data.name in ["Bash", "sys_os_shell", "shell"] &&
+        has(event.data.arguments) &&
+        (string(event.data.arguments).contains("rm -rf /") || string(event.data.arguments).contains("git push --force"))
+          ? {"result": "ASK", "reason": "Destructive shell/git action requires commander approval"}
+          : {"result": "ALLOW"}

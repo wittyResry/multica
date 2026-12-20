@@ -15,6 +15,14 @@ describe("ProviderLogo", () => {
     expect(img?.getAttribute("src")).toBe(museappSrc);
   });
 
+  it("draws the Omnigent orchestration mesh mark", () => {
+    const { container } = render(<ProviderLogo provider="omnigent" className="h-4 w-4" />);
+    const svg = container.querySelector("svg");
+    expect(svg).not.toBeNull();
+    expect(svg?.querySelector("polygon")).not.toBeNull();
+    expect(svg?.querySelector("circle")).not.toBeNull();
+  });
+
   it("still falls back for a provider it has no mark for", () => {
     const { container } = render(<ProviderLogo provider="no-such-provider" />);
     expect(container.querySelector("img")).toBeNull();

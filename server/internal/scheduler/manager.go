@@ -4,12 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	defaultScopeConcurrency = 8
+	maxScopeConcurrency     = 128
 )
 
 // Options configure a Manager. Defaults are set in NewManager so all
@@ -28,6 +37,19 @@ type Options struct {
 	// Logger is used for structured logs. nil defaults to
 	// slog.Default().
 	Logger *slog.Logger
+
+	// ScopeConcurrency bounds how many scopes within a single job tick
+	// are evaluated and dispatched in parallel. Defaults to
+	// MULTICA_SCHEDULER_SCOPE_CONCURRENCY (or 8) when <= 0, capped at 128.
+	// Set to 1 to force strictly serial scope processing.
+	ScopeConcurrency int
+
+	// ScopeJitter optionally staggers parallel scope starts by a
+	// deterministic hash-derived offset in [0, ScopeJitter) to smooth
+	// thundering-herd spikes when hundreds of Autopilot triggers fire on
+	// the same cron boundary. Defaults to MULTICA_SCHEDULER_SCOPE_JITTER_MS
+	// (0 disables jitter).
+	ScopeJitter time.Duration
 }
 
 // Manager is the per-process scheduler. Register one or more jobs and
@@ -52,6 +74,24 @@ func NewManager(pool *pgxpool.Pool, opts Options) *Manager {
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
+	}
+	if opts.ScopeConcurrency <= 0 {
+		opts.ScopeConcurrency = defaultScopeConcurrency
+		if raw := strings.TrimSpace(os.Getenv("MULTICA_SCHEDULER_SCOPE_CONCURRENCY")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				opts.ScopeConcurrency = n
+			}
+		}
+	}
+	if opts.ScopeConcurrency > maxScopeConcurrency {
+		opts.ScopeConcurrency = maxScopeConcurrency
+	}
+	if opts.ScopeJitter <= 0 {
+		if raw := strings.TrimSpace(os.Getenv("MULTICA_SCHEDULER_SCOPE_JITTER_MS")); raw != "" {
+			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+				opts.ScopeJitter = time.Duration(ms) * time.Millisecond
+			}
+		}
 	}
 	return &Manager{
 		pool:   pool,
@@ -185,25 +225,100 @@ func (m *Manager) runJob(ctx context.Context, job *JobSpec, now time.Time) error
 		}
 	}
 
-	for _, scope := range scopes {
+	runScopesConcurrently(ctx, scopes, m.opts.ScopeConcurrency, m.opts.ScopeJitter, func(scope Scope) {
 		if history != nil {
 			// Use the snapshot only to skip idle scopes. Another runner may
 			// have advanced the cursor while earlier handlers were running.
 			if plans, err := job.PlansForScope(ctx, scope, now, history[scope]); err == nil && len(plans) == 0 {
-				continue
+				return
 			}
 		}
 		plans, err := m.plansForTick(ctx, job, scope, now)
 		if err != nil {
 			m.logger.Warn("scheduler: plan computation",
 				"job", job.Name, "scope", scope.String(), "error", err)
-			continue
+			return
 		}
 		for _, planTime := range plans {
+			if ctx.Err() != nil {
+				return
+			}
 			m.processPlan(ctx, job, scope, planTime, now)
 		}
-	}
+	})
 	return nil
+}
+
+// deterministicScopeJitter maps a scope identifier to a repeatable delay in
+// [0, maxJitter) so triggers spread smoothly across the tick window without
+// oscillating between ticks.
+func deterministicScopeJitter(scope Scope, maxJitter time.Duration) time.Duration {
+	if maxJitter <= 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(scope.String()))
+	return time.Duration(h.Sum64() % uint64(maxJitter))
+}
+
+// runScopesConcurrently executes fn across scopes using a bounded worker pool.
+// When concurrency <= 1 or len(scopes) <= 1, it executes inline with zero
+// goroutine overhead.
+func runScopesConcurrently(
+	ctx context.Context,
+	scopes []Scope,
+	concurrency int,
+	maxJitter time.Duration,
+	fn func(Scope),
+) {
+	if len(scopes) == 0 {
+		return
+	}
+	if concurrency <= 1 || len(scopes) == 1 {
+		for _, s := range scopes {
+			if ctx.Err() != nil {
+				return
+			}
+			fn(s)
+		}
+		return
+	}
+	workers := concurrency
+	if workers > len(scopes) {
+		workers = len(scopes)
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for _, scope := range scopes {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func(sc Scope) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if d := deterministicScopeJitter(sc, maxJitter); d > 0 {
+				t := time.NewTimer(d)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			fn(sc)
+		}(scope)
+	}
+	wg.Wait()
 }
 
 // plansForTick computes the list of plan_times to attempt this tick,
