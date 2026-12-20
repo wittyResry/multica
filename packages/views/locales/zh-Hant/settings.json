@@ -2531,7 +2531,8 @@
       "cli": "CLI (stdio)",
       "http": "HTTP",
       "claude_ai": "Claude.ai",
-      "json": "通用 JSON"
+      "json": "通用 JSON",
+      "omnigent": "Omnigent"
     },
     "access_label": "權限",
     "access": {
@@ -2569,7 +2570,8 @@
       "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
       "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
       "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。",
-      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。"
+      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。",
+      "omnigent": "貼上至 omnigent-config.yaml 中，使 Omnigent 沙箱經由受策略治理的 MCP Gateway 存取 Multica。"
     },
     "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
     "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",

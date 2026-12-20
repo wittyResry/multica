@@ -111,6 +111,7 @@ import {
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
+import { OmnigentApprovalBanner } from "./omnigent-approval-banner";
 import { ContextReceiptButton } from "./context-receipt";
 import {
   base64ByteLength,
@@ -1277,6 +1278,30 @@ export function AgentTranscriptDialog({
         {headerSlot && (
           <div className="border-b px-4 py-3 shrink-0 bg-muted/20">
             {headerSlot}
+          </div>
+        )}
+
+        {/* ── Live Omnigent ASK approval banner (Web & Desktop) ── */}
+        {(isLive || task.status === "running") && (
+          <div className="empty:hidden border-b px-4 py-2.5 shrink-0">
+            <OmnigentApprovalBanner
+              messages={items}
+              onRespond={
+                task.issue_id
+                  ? async (command) => {
+                      await api.createComment(
+                        task.issue_id!,
+                        command,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        [task.id],
+                      );
+                    }
+                  : undefined
+              }
+            />
           </div>
         )}
 

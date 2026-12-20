@@ -4,7 +4,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useColorScheme } from "nativewind";
 import type { AgentTask, TaskMessagePayload } from "@multica/core/types";
 import { redactSecrets } from "@multica/core/security/redact-secrets";
+import { parseOmnigentNotice } from "@multica/core/runtimes";
 import { Text } from "@/components/ui/text";
+import { OmnigentApprovalCard } from "./omnigent-approval-card";
 import {
   Collapsible,
   CollapsibleContent,
@@ -22,10 +24,12 @@ export function RunTranscript({
   items,
   task,
   header,
+  onRespondApproval,
 }: {
   items: readonly TaskMessagePayload[];
   task: AgentTask;
   header: React.ReactElement;
+  onRespondApproval?: (command: string) => Promise<void> | void;
 }) {
   const { t } = useT("issues");
   const timeline = useMemo(() => buildRunTranscriptEntries(items), [items]);
@@ -42,6 +46,9 @@ export function RunTranscript({
       ListHeaderComponent={
         <View className="mb-4 gap-4">
           {header}
+          {task.status === "running" ? (
+            <OmnigentApprovalCard items={items} onRespond={onRespondApproval} />
+          ) : null}
           {diagnostics ? (
             <View className={`gap-2 rounded-lg border px-3 py-3 ${
               task.status === "failed" ? "border-destructive/30 bg-destructive/5" : "border-border bg-card"
@@ -103,9 +110,28 @@ function TranscriptEntry({ item: entry }: { item: RunTranscriptEntry }) {
         </EntryCard>
       );
     case "text":
-    default:
+    default: {
+      const omnigent = parseOmnigentNotice(item.content);
+      if (omnigent?.kind === "policy_denied") {
+        return (
+          <EntryCard
+            icon="shield-outline"
+            labelKey="error"
+            detail="Omnigent"
+            destructive
+          >
+            <Text selectable className="text-sm text-destructive">
+              {item.content || "—"}
+            </Text>
+          </EntryCard>
+        );
+      }
       return (
-        <EntryCard icon="chatbubble-ellipses-outline" labelKey="output">
+        <EntryCard
+          icon={omnigent ? "shield-checkmark-outline" : "chatbubble-ellipses-outline"}
+          labelKey="output"
+          detail={omnigent ? "Omnigent" : undefined}
+        >
           {item.content ? (
             <Markdown content={item.content} />
           ) : (
@@ -113,6 +139,7 @@ function TranscriptEntry({ item: entry }: { item: RunTranscriptEntry }) {
           )}
         </EntryCard>
       );
+    }
   }
 }
 

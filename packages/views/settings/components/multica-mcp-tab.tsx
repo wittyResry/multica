@@ -47,7 +47,7 @@ import { isMcpOnlyToken } from "./tokens-tab";
 
 type McpSettingsView = "connect" | "logs";
 
-type ClientTab = "json" | "claude" | "codex" | "cursor" | "cli";
+type ClientTab = "json" | "claude" | "codex" | "cursor" | "omnigent" | "cli";
 type McpAccess = "rw" | "ro";
 
 const CLIENT_TABS: readonly ClientTab[] = [
@@ -55,6 +55,7 @@ const CLIENT_TABS: readonly ClientTab[] = [
   "claude",
   "codex",
   "cursor",
+  "omnigent",
   "cli",
 ];
 
@@ -115,6 +116,16 @@ export function buildOAuthClientSnippet(
       return `claude mcp add --transport http multica ${mcpUrl}`;
     case "codex":
       return ["[mcp_servers.multica]", `url = "${mcpUrl}"`].join("\n");
+    case "omnigent":
+      return [
+        "mcp_registry:",
+        "  services:",
+        "    multica:",
+        "      transport: streamable_http",
+        `      url: ${mcpUrl}`,
+        "      auth:",
+        "        type: oauth",
+      ].join("\n");
     case "cli":
       return workspaceSlug
         ? `multica mcp --workspace ${workspaceSlug}`
@@ -152,6 +163,17 @@ export function buildClientSnippet(
         "[mcp_servers.multica]",
         `url = "${mcpUrl}"`,
         `http_headers = { Authorization = "Bearer ${token}" }`,
+      ].join("\n");
+    case "omnigent":
+      return [
+        "mcp_registry:",
+        "  services:",
+        "    multica:",
+        "      transport: streamable_http",
+        `      url: ${mcpUrl}`,
+        "      auth:",
+        "        type: bearer",
+        `        token: "${token}"`,
       ].join("\n");
     case "cli":
       return workspaceSlug
@@ -447,7 +469,8 @@ export function MulticaMcpTab() {
   const staticSnippet = hasMatchingProvisioned
     ? buildClientSnippet(client, mcpUrl, currentProvisioned.token, workspace?.slug)
     : null;
-  const isMultilineOAuth = client === "json" || client === "codex" || client === "cursor";
+  const isMultilineOAuth =
+    client === "json" || client === "codex" || client === "cursor" || client === "omnigent";
 
   return (
     <SettingsTab
@@ -562,7 +585,9 @@ export function MulticaMcpTab() {
                       ? t(($) => $.multica_mcp.oauth_hint.json)
                       : client === "cursor"
                         ? t(($) => $.multica_mcp.oauth_hint.cursor)
-                        : t(($) => $.multica_mcp.oauth_hint.codex)}
+                        : client === "omnigent"
+                          ? t(($) => $.multica_mcp.oauth_hint.omnigent)
+                          : t(($) => $.multica_mcp.oauth_hint.codex)}
                   </span>
                   <div className="flex items-center gap-2">
                     {client === "cursor" ? (

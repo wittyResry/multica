@@ -2553,7 +2553,8 @@
       "cli": "CLI (stdio)",
       "http": "HTTP",
       "claude_ai": "Claude.ai",
-      "json": "Generic JSON"
+      "json": "Generic JSON",
+      "omnigent": "Omnigent"
     },
     "access_label": "Permission",
     "access": {
@@ -2591,7 +2592,8 @@
       "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
       "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
       "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery.",
-      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON."
+      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON.",
+      "omnigent": "Paste into omnigent-config.yaml so Omnigent sandboxes reach Multica through the governed MCP Gateway."
     },
     "static_fallback_toggle": "Headless or script environment? Use a static token",
     "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",

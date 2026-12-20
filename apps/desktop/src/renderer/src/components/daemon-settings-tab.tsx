@@ -13,7 +13,12 @@ import {
 } from "@multica/views/settings";
 import { useT } from "@multica/views/i18n";
 import { reauthenticateDaemon } from "../platform/daemon-reauth";
-import type { CodexHookSetting, DaemonPrefs, DaemonStatus } from "../../../shared/daemon-types";
+import type {
+  CodexHookSetting,
+  DaemonPrefs,
+  DaemonStatus,
+  OmnigentEnginePrefs,
+} from "../../../shared/daemon-types";
 import {
   DAEMON_STATE_COLORS,
   formatUptime,
@@ -265,6 +270,34 @@ export function DaemonSettingsTab() {
         </SettingsRow>
       </SettingsCard>
 
+      {/* Omnigent 0.26 Remote Execution Engine (Desktop Daemon Configuration) */}
+      <OmnigentEngineSection
+        value={prefs.omnigent}
+        externallyManaged={externallyManaged}
+        onSave={async (next, restart) => {
+          setSaving(true);
+          try {
+            const updated = await window.daemonAPI.setPrefs({ omnigent: next });
+            setPrefs(updated);
+            if (restart && !externallyManaged) {
+              await window.daemonAPI.restart();
+            }
+            toast.success(t(($) => $.desktop.daemon.settings_saved), {
+              id: "omnigent-settings-save",
+            });
+          } catch (error) {
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : t(($) => $.desktop.daemon.settings_save_failed),
+            );
+          } finally {
+            setSaving(false);
+          }
+        }}
+        saving={saving}
+      />
+
       {/* Diagnostics — moved out of the logs panel so the panel can focus
           on logs. These fields matter for support tickets and bug reports,
           not for everyday use. */}
@@ -326,5 +359,177 @@ export function DaemonSettingsTab() {
         </SettingsCard>
       </SettingsSection>
     </SettingsTab>
+  );
+}
+
+function OmnigentEngineSection({
+  value,
+  externallyManaged,
+  saving,
+  onSave,
+}: {
+  value?: OmnigentEnginePrefs;
+  externallyManaged: boolean;
+  saving: boolean;
+  onSave: (next: OmnigentEnginePrefs, restart: boolean) => Promise<void>;
+}) {
+  const [endpoint, setEndpoint] = useState(value?.endpoint ?? "");
+  const [token, setToken] = useState(value?.token ?? "");
+  const [agentName, setAgentName] = useState(value?.agentName ?? "coder-polly");
+  const [hostType, setHostType] = useState<"external" | "managed">(value?.hostType ?? "external");
+  const [maxCostUsd, setMaxCostUsd] = useState(value?.maxCostUsd ?? "5.0");
+  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
+    value?.maxConcurrentTasks ? String(value.maxConcurrentTasks) : "100",
+  );
+  const [archiveOnComplete, setArchiveOnComplete] = useState(value?.archiveOnComplete ?? true);
+
+  useEffect(() => {
+    setEndpoint(value?.endpoint ?? "");
+    setToken(value?.token ?? "");
+    setAgentName(value?.agentName ?? "coder-polly");
+    setHostType(value?.hostType ?? "external");
+    setMaxCostUsd(value?.maxCostUsd ?? "5.0");
+    setMaxConcurrentTasks(value?.maxConcurrentTasks ? String(value.maxConcurrentTasks) : "100");
+    setArchiveOnComplete(value?.archiveOnComplete ?? true);
+  }, [value]);
+
+  const buildPrefs = (): OmnigentEnginePrefs => {
+    const parsedConcurrency = Number.parseInt(maxConcurrentTasks, 10);
+    return {
+      endpoint: endpoint.trim() || undefined,
+      token: token.trim() || undefined,
+      agentName: agentName.trim() || undefined,
+      hostType,
+      maxCostUsd: maxCostUsd.trim() || undefined,
+      maxConcurrentTasks:
+        Number.isFinite(parsedConcurrency) && parsedConcurrency > 0
+          ? parsedConcurrency
+          : undefined,
+      archiveOnComplete,
+    };
+  };
+
+  return (
+    <SettingsSection
+      title="Omnigent Remote Engine"
+      description="Connect this Desktop daemon to an Omnigent 0.26 execution server for cloud sandboxes, multi-model routing, and hard USD cost budgets."
+    >
+      <SettingsCard>
+        <div className="space-y-3 px-4 py-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Omnigent Server URL
+              </span>
+              <input
+                type="url"
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder="http://127.0.0.1:6767"
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Bearer Token (optional)
+              </span>
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="Static token or leave empty for local"
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Default Omnigent Agent
+              </span>
+              <input
+                type="text"
+                value={agentName}
+                onChange={(e) => setAgentName(e.target.value)}
+                placeholder="coder-polly"
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Host Mode
+              </span>
+              <select
+                value={hostType}
+                onChange={(e) => setHostType(e.target.value === "managed" ? "managed" : "external")}
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                <option value="external">External (Local / Self-Hosted Host)</option>
+                <option value="managed">Managed (Cloud Sandbox Pool)</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Hard Budget Cap (USD / task)
+              </span>
+              <input
+                type="text"
+                value={maxCostUsd}
+                onChange={(e) => setMaxCostUsd(e.target.value)}
+                placeholder="5.0"
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-caption font-medium text-muted-foreground">
+                Max Concurrent Remote Tasks
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={maxConcurrentTasks}
+                onChange={(e) => setMaxConcurrentTasks(e.target.value)}
+                disabled={externallyManaged}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-caption text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+              <Switch
+                aria-label="Archive session on completion"
+                checked={archiveOnComplete}
+                onCheckedChange={setArchiveOnComplete}
+                disabled={externallyManaged}
+              />
+              <span>Archive completed batch sessions immediately (reclaim cloud pods)</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={saving || externallyManaged}
+                onClick={() => void onSave(buildPrefs(), false)}
+              >
+                Save
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving || externallyManaged}
+                onClick={() => void onSave(buildPrefs(), true)}
+              >
+                Save &amp; Restart Daemon
+              </Button>
+            </div>
+          </div>
+        </div>
+      </SettingsCard>
+    </SettingsSection>
   );
 }

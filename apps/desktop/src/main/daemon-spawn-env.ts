@@ -1,4 +1,5 @@
 import { basename, delimiter, dirname, join } from "path";
+import type { OmnigentEnginePrefs } from "../shared/daemon-types";
 
 // Lowercase `npm_*` / `pnpm_*` is what pnpm writes for a script run: its whole
 // merged config (`npm_config_shamefully_hoist`, `npm_config_catalog`, ...) plus
@@ -41,8 +42,12 @@ const LAUNCHER_ENV_NAMES = new Set([
  * env is dropped only when it is present. A packaged app is not launched this
  * way, so its env reaches the daemon untouched.
  */
-export function daemonSpawnEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function daemonSpawnEnv(
+  env: NodeJS.ProcessEnv,
+  omnigent?: OmnigentEnginePrefs,
+): NodeJS.ProcessEnv {
   const spawnEnv: NodeJS.ProcessEnv = { ...env, MULTICA_LAUNCHED_BY: "desktop" };
+  applyOmnigentEngineEnv(spawnEnv, omnigent);
   if (spawnEnv.NODE_ENV_ELECTRON_VITE === undefined) return spawnEnv;
 
   const scriptDir = spawnEnv.PNPM_SCRIPT_SRC_DIR;
@@ -75,4 +80,35 @@ function withoutScriptBins(path: string, scriptDir: string): string {
     .split(delimiter)
     .filter((entry) => !scriptBins.has(entry) && basename(entry) !== "node-gyp-bin")
     .join(delimiter);
+}
+
+/**
+ * Inject Desktop-configured Omnigent engine env vars into the spawned daemon
+ * without overriding variables explicitly exported in the user's shell.
+ */
+function applyOmnigentEngineEnv(
+  spawnEnv: NodeJS.ProcessEnv,
+  omnigent?: OmnigentEnginePrefs,
+): void {
+  const endpoint = omnigent?.endpoint?.trim();
+  if (!endpoint) return;
+  const setIfUnset = (key: string, value: string | undefined) => {
+    const trimmed = value?.trim();
+    if (!trimmed) return;
+    if (spawnEnv[key] === undefined || spawnEnv[key] === "") {
+      spawnEnv[key] = trimmed;
+    }
+  };
+  setIfUnset("MULTICA_OMNIGENT_ENDPOINT", endpoint);
+  setIfUnset("MULTICA_OMNIGENT_TOKEN", omnigent?.token);
+  setIfUnset("MULTICA_OMNIGENT_AGENT_NAME", omnigent?.agentName);
+  setIfUnset("MULTICA_OMNIGENT_HOST_TYPE", omnigent?.hostType);
+  setIfUnset("MULTICA_OMNIGENT_SANDBOX_PROVIDER", omnigent?.sandboxProvider);
+  setIfUnset("MULTICA_OMNIGENT_MAX_COST_USD", omnigent?.maxCostUsd);
+  if (omnigent?.archiveOnComplete !== undefined) {
+    setIfUnset("MULTICA_OMNIGENT_ARCHIVE_ON_COMPLETE", omnigent.archiveOnComplete ? "true" : "false");
+  }
+  if (omnigent?.maxConcurrentTasks && omnigent.maxConcurrentTasks > 0) {
+    setIfUnset("MULTICA_MAX_CONCURRENT_TASKS", String(Math.floor(omnigent.maxConcurrentTasks)));
+  }
 }

@@ -2597,7 +2597,8 @@
       "cli": "CLI (stdio)",
       "http": "HTTP",
       "claude_ai": "Claude.ai",
-      "json": "Общий JSON"
+      "json": "Общий JSON",
+      "omnigent": "Omnigent"
     },
     "access_label": "Доступ",
     "access": {
@@ -2635,7 +2636,8 @@
       "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
       "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
       "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1.",
-      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers."
+      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers.",
+      "omnigent": "Вставьте в omnigent-config.yaml, чтобы подключить песочницы Omnigent к Multica через MCP Gateway."
     },
     "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
     "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",

@@ -62,4 +62,26 @@ describe("iOS scene lifecycle configuration", () => {
     expect(config.ios).toMatchObject({ bundleIdentifier, appleTeamId: "ABCDE12345" });
     expect(config.scheme).toBe("multica");
   });
+
+  it.each([
+    [undefined, "ai.multica.mobile.dev"],
+    ["development", "ai.multica.mobile.dev"],
+    ["staging", "ai.multica.mobile.staging"],
+    ["production", "ai.multica.mobile"],
+  ])("configures Android package and deep-link intent filters for %s", (env, pkg) => {
+    vi.stubEnv("APP_ENV", env);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_DEV", undefined);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_STAGING", undefined);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_PROD", undefined);
+
+    const config = createConfig({ config: {} } as ConfigContext);
+    expect(config.android?.package).toBe(pkg);
+    expect(config.android?.edgeToEdgeEnabled).toBe(true);
+    expect(config.android?.intentFilters).toContainEqual(
+      expect.objectContaining({
+        action: "VIEW",
+        data: [{ scheme: "multica" }],
+      }),
+    );
+  });
 });

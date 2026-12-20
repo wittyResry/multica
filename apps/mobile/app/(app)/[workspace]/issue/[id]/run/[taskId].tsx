@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { RunTranscript } from "@/components/issue/run-transcript";
 import { issueTasksOptions } from "@/data/queries/issues";
+import { useCreateComment } from "@/data/mutations/issues";
 import { runTranscriptMessagesOptions } from "@/data/queries/chat";
 import { useRunTranscriptRealtime } from "@/data/realtime/use-run-transcript-realtime";
 import { useActorLookup } from "@/data/use-actor-name";
@@ -22,6 +23,7 @@ export default function RunTranscriptRoute() {
   const { t } = useT("issues");
 
   const tasksQuery = useQuery(issueTasksOptions(wsId, issueId));
+  const createComment = useCreateComment(issueId);
   const task = taskId
     ? tasksQuery.data?.find((candidate) => candidate.id === taskId)
     : undefined;
@@ -68,6 +70,13 @@ export default function RunTranscriptRoute() {
     <RunTranscript
       task={task}
       items={transcriptQuery.data ?? []}
+      onRespondApproval={
+        issueId
+          ? async (command) => {
+              await createComment.mutateAsync({ content: command });
+            }
+          : undefined
+      }
       header={
         <View className="flex-row items-start gap-3 rounded-lg bg-muted/40 px-3 py-3">
           <ActorAvatar type="agent" id={task.agent_id} size={32} showPresence />

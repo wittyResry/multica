@@ -95,11 +95,32 @@ export interface DaemonStatus {
   externalDaemonObserved?: boolean;
 }
 
+export interface OmnigentEnginePrefs {
+  /** Omnigent 0.26 base URL, e.g. http://127.0.0.1:6767 or https://omnigent.internal */
+  endpoint?: string;
+  /** Optional static Bearer token for Omnigent API auth. */
+  token?: string;
+  /** Default registered Omnigent agent name (e.g. coder-polly). */
+  agentName?: string;
+  /** Execution host mode: external (local/self-hosted) or managed (cloud sandbox). */
+  hostType?: "external" | "managed";
+  /** Managed sandbox provider (e.g. agent_sandbox, modal, e2b, daytona). */
+  sandboxProvider?: string;
+  /** Hard per-session USD spend cap enforced via Omnigent cost_budget policy. */
+  maxCostUsd?: string;
+  /** Concurrent task slots for the daemon when delegating remotely. */
+  maxConcurrentTasks?: number;
+  /** Archive completed Omnigent sessions immediately to reclaim cloud sandboxes. */
+  archiveOnComplete?: boolean;
+}
+
 export interface DaemonPrefs {
   autoStart: boolean;
   autoStop: boolean;
   /** macOS menu bar: show active task count beside the icon. Defaults to false. */
   showTrayTaskCount?: boolean;
+  /** Optional Omnigent 0.26 remote execution engine configuration. */
+  omnigent?: OmnigentEnginePrefs;
 }
 
 export type LocalRuntimeProbe =

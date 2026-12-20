@@ -17,7 +17,7 @@ import { ProviderLogo } from "./provider-logo";
 
 const MACHINE = "studio-mbp";
 const REMOTE_MACHINE = "ci-runner-02";
-const DETECTED = ["claude", "codex", "cursor", "copilot"];
+const DETECTED = ["claude", "codex", "cursor", "copilot", "omnigent"];
 const SETUP_COMMANDS = [
   "curl -fsSL …/multica/main/scripts/n | bash",
   "multica setup",

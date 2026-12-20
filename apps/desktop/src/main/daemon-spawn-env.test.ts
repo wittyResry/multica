@@ -79,4 +79,27 @@ describe("daemonSpawnEnv", () => {
 
     expect(source).toEqual({ ...LAUNCHER_ENV, PATH: DEV_PATH });
   });
+
+  it("injects Desktop-configured Omnigent engine env without overriding shell exports", () => {
+    const env = daemonSpawnEnv(
+      { ...USER_ENV, MULTICA_OMNIGENT_TOKEN: "shell-token" },
+      {
+        endpoint: "http://127.0.0.1:6767",
+        token: "prefs-token",
+        agentName: "coder-polly",
+        hostType: "managed",
+        maxCostUsd: "5.0",
+        maxConcurrentTasks: 120,
+        archiveOnComplete: true,
+      },
+    );
+
+    expect(env.MULTICA_OMNIGENT_ENDPOINT).toBe("http://127.0.0.1:6767");
+    expect(env.MULTICA_OMNIGENT_TOKEN).toBe("shell-token");
+    expect(env.MULTICA_OMNIGENT_AGENT_NAME).toBe("coder-polly");
+    expect(env.MULTICA_OMNIGENT_HOST_TYPE).toBe("managed");
+    expect(env.MULTICA_OMNIGENT_MAX_COST_USD).toBe("5.0");
+    expect(env.MULTICA_MAX_CONCURRENT_TASKS).toBe("120");
+    expect(env.MULTICA_OMNIGENT_ARCHIVE_ON_COMPLETE).toBe("true");
+  });
 });

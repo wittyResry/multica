@@ -24,6 +24,7 @@ import type {
   DaemonTaskPhase,
   DaemonTaskSummary,
   LocalRuntimeProbe,
+  OmnigentEnginePrefs,
   StorageCleanRequest,
   StorageCleanResponse,
   StorageCleanResult,
@@ -1134,17 +1135,22 @@ async function restartDaemonAfterUserSwitch(
   }
 }
 
+let cachedOmnigentPrefs: OmnigentEnginePrefs | undefined;
+
 async function loadPrefs(): Promise<DaemonPrefs> {
   try {
     const raw = await readFile(PREFS_PATH, "utf-8");
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_PREFS, ...parsed };
+    const merged: DaemonPrefs = { ...DEFAULT_PREFS, ...parsed };
+    cachedOmnigentPrefs = merged.omnigent;
+    return merged;
   } catch {
     return { ...DEFAULT_PREFS };
   }
 }
 
 async function savePrefs(prefs: DaemonPrefs): Promise<void> {
+  cachedOmnigentPrefs = prefs.omnigent;
   const dir = join(homedir(), ".multica");
   await mkdir(dir, { recursive: true });
   await writeFile(PREFS_PATH, JSON.stringify(prefs, null, 2), "utf-8");
@@ -1303,7 +1309,7 @@ async function probeLocalRuntimes(): Promise<LocalRuntimeProbe> {
 // applied by fix-path in main/index.ts — as a top-level const it would
 // snapshot process.env at import time, before that block runs.
 function desktopSpawnEnv(): NodeJS.ProcessEnv {
-  return daemonSpawnEnv(process.env);
+  return daemonSpawnEnv(process.env, cachedOmnigentPrefs);
 }
 
 function scheduleStatusRefresh(): void {
@@ -1322,6 +1328,7 @@ async function startDaemon(
   if (!active) {
     return { success: false, error: getDaemonErrorCopy(currentLanguage()).waitingServiceAddress };
   }
+  await loadPrefs();
   if (
     recoveryProfile &&
     !recoveryStartAllowed({
