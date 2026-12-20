@@ -242,15 +242,112 @@ func resolveOmnigentRunOptions(base omnigentEndpointConfig, opts ExecOptions) (o
 	return ro, nil
 }
 
+// omnigentAgentSummary represents one agent row returned by GET /v1/agents.
+type omnigentAgentSummary struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Harness string `json:"harness"`
+}
+
 // omnigentAgentListResponse mirrors GET /v1/agents pagination.
 type omnigentAgentListResponse struct {
-	Data []struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Harness string `json:"harness"`
-	} `json:"data"`
-	HasMore bool   `json:"has_more"`
-	LastID  string `json:"last_id"`
+	Data    []omnigentAgentSummary `json:"data"`
+	HasMore bool                   `json:"has_more"`
+	LastID  string                 `json:"last_id"`
+}
+
+// omnigentHost represents one connected runner host returned by GET /v1/hosts.
+type omnigentHost struct {
+	HostID              string         `json:"host_id"`
+	Name                string         `json:"name"`
+	Status              string         `json:"status"`
+	SandboxProvider     string         `json:"sandbox_provider,omitempty"`
+	ConfiguredHarnesses map[string]any `json:"configured_harnesses,omitempty"`
+}
+
+type omnigentHostListResponse struct {
+	Hosts []omnigentHost `json:"hosts"`
+}
+
+func isOmnigentHostOnline(h omnigentHost) bool {
+	return strings.TrimSpace(h.HostID) != "" && strings.EqualFold(strings.TrimSpace(h.Status), "online")
+}
+
+// omnigentHarnessStatusOnHost checks whether a host's configured_harnesses
+// readiness map allows launching an agent with the given harness.
+//
+// Custom agent bundles may have an empty/null harness, and older/mock servers
+// or custom `acp:<slug>` harnesses may not appear in configured_harnesses; in
+// those cases we treat the harness as ready so valid custom agents are never
+// hidden. Only an explicit non-true readiness entry (false, "binary-missing",
+// "needs-auth", etc.) marks the harness unavailable.
+func omnigentHarnessStatusOnHost(host omnigentHost, harness string) (bool, string) {
+	h := strings.TrimSpace(harness)
+	if h == "" || len(host.ConfiguredHarnesses) == 0 {
+		return true, ""
+	}
+	raw, exists := host.ConfiguredHarnesses[h]
+	if !exists {
+		return true, ""
+	}
+	switch v := raw.(type) {
+	case bool:
+		if v {
+			return true, ""
+		}
+		return false, "not configured"
+	case string:
+		reason := strings.TrimSpace(v)
+		if reason == "" {
+			reason = "not configured"
+		}
+		return false, reason
+	default:
+		return false, fmt.Sprintf("%v", v)
+	}
+}
+
+// selectCandidateExternalHosts filters hosts to online external hosts suitable
+// for executing external-mode sessions. When preferredHostID is set, only that
+// host is returned (if online). Otherwise, non-sandbox external hosts are
+// preferred over sandbox-backed hosts.
+func selectCandidateExternalHosts(hosts []omnigentHost, preferredHostID string) []omnigentHost {
+	preferredHostID = strings.TrimSpace(preferredHostID)
+	var external, fallback []omnigentHost
+	for _, h := range hosts {
+		if !isOmnigentHostOnline(h) {
+			continue
+		}
+		if preferredHostID != "" {
+			if strings.TrimSpace(h.HostID) == preferredHostID {
+				return []omnigentHost{h}
+			}
+			continue
+		}
+		if strings.TrimSpace(h.SandboxProvider) == "" {
+			external = append(external, h)
+		} else {
+			fallback = append(fallback, h)
+		}
+	}
+	if len(external) > 0 {
+		return external
+	}
+	return fallback
+}
+
+func firstReadyHostForHarness(hosts []omnigentHost, harness string) (omnigentHost, bool, string) {
+	var lastReason string
+	for _, h := range hosts {
+		ready, reason := omnigentHarnessStatusOnHost(h, harness)
+		if ready {
+			return h, true, ""
+		}
+		if reason != "" {
+			lastReason = reason
+		}
+	}
+	return omnigentHost{}, false, lastReason
 }
 
 type omnigentCreateSessionRequest struct {
@@ -403,17 +500,53 @@ func (b *omnigentBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		}
 		isResume = true
 	} else {
-		agentID, err := b.resolveAgentID(runCtx, cfg, runOpts)
+		var (
+			candidateHosts []omnigentHost
+			hostsSupported bool
+		)
+		if runOpts.hostType == "external" {
+			hosts, supported, hostsErr := b.listHosts(runCtx, cfg)
+			if hostsErr != nil {
+				logger.Warn("omnigent host discovery failed; continuing without host auto-selection", "error", hostsErr)
+			} else if supported {
+				hostsSupported = true
+				candidateHosts = selectCandidateExternalHosts(hosts, runOpts.hostID)
+			}
+		}
+
+		resolvedAgent, err := b.resolveAgent(runCtx, cfg, runOpts, candidateHosts, hostsSupported)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
+		agentID := resolvedAgent.ID
 		hostID := runOpts.hostID
 		if runOpts.hostType == "managed" && hostID == "" {
 			if info, probeErr := probeOmnigentServerCached(runCtx, cfg.endpoint); probeErr == nil && info.RequestManagedSandboxHostID {
 				// Client-minted host_id enables consistent-hash routing from the very first request.
 				hostID = strings.ReplaceAll(uuid.NewString(), "-", "")
 			}
+		} else if runOpts.hostType == "external" && hostID == "" && hostsSupported {
+			if len(candidateHosts) == 0 {
+				cancel()
+				return nil, fmt.Errorf(
+					"omnigent backend: no online external host available on %s (start `omnigent host` or set %s)",
+					cfg.endpoint, omnigentEnvHostID,
+				)
+			}
+			matchedHost, ok, reason := firstReadyHostForHarness(candidateHosts, resolvedAgent.Harness)
+			if !ok {
+				cancel()
+				agentLabel := resolvedAgent.Name
+				if agentLabel == "" {
+					agentLabel = resolvedAgent.ID
+				}
+				return nil, fmt.Errorf(
+					"omnigent backend: agent %q (harness %q) is not ready on any online host (%s)",
+					agentLabel, resolvedAgent.Harness, reason,
+				)
+			}
+			hostID = matchedHost.HostID
 		}
 
 		labels := map[string]string{
@@ -650,13 +783,9 @@ func omnigentRejectedResumeSession(sessionID string, err error) *Session {
 	}
 }
 
-func (b *omnigentBackend) resolveAgentID(ctx context.Context, cfg omnigentEndpointConfig, runOpts omnigentRunOptions) (string, error) {
-	if runOpts.agentID != "" {
-		return runOpts.agentID, nil
-	}
-	targetName := runOpts.agentName
+func (b *omnigentBackend) listAgents(ctx context.Context, cfg omnigentEndpointConfig) ([]omnigentAgentSummary, error) {
 	cursor := ""
-	var firstAgentID string
+	var all []omnigentAgentSummary
 	for page := 0; page < 20; page++ {
 		path := "/v1/agents?limit=100"
 		if cursor != "" {
@@ -664,28 +793,102 @@ func (b *omnigentBackend) resolveAgentID(ctx context.Context, cfg omnigentEndpoi
 		}
 		var list omnigentAgentListResponse
 		if err := b.doJSON(ctx, cfg, http.MethodGet, path, nil, &list); err != nil {
-			return "", fmt.Errorf("omnigent backend: list agents: %w", err)
+			return nil, fmt.Errorf("omnigent backend: list agents: %w", err)
 		}
-		for _, a := range list.Data {
-			if firstAgentID == "" && a.ID != "" {
-				firstAgentID = a.ID
-			}
-			if targetName != "" && a.Name == targetName {
-				return a.ID, nil
-			}
-		}
+		all = append(all, list.Data...)
 		if !list.HasMore || list.LastID == "" || list.LastID == cursor {
 			break
 		}
 		cursor = list.LastID
 	}
+	return all, nil
+}
+
+// listHosts queries GET /v1/hosts on the Omnigent control plane.
+// Returns (nil, false, nil) when the server does not expose /v1/hosts (404/405),
+// preserving compatibility with older/mock servers.
+func (b *omnigentBackend) listHosts(ctx context.Context, cfg omnigentEndpointConfig) ([]omnigentHost, bool, error) {
+	var resp omnigentHostListResponse
+	if err := b.doJSON(ctx, cfg, http.MethodGet, "/v1/hosts", nil, &resp); err != nil {
+		var statusErr *omnigentHTTPStatusError
+		if errors.As(err, &statusErr) && (statusErr.code == http.StatusNotFound || statusErr.code == http.StatusMethodNotAllowed) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("omnigent backend: list hosts: %w", err)
+	}
+	return resp.Hosts, true, nil
+}
+
+func (b *omnigentBackend) resolveAgentID(ctx context.Context, cfg omnigentEndpointConfig, runOpts omnigentRunOptions) (string, error) {
+	resolved, err := b.resolveAgent(ctx, cfg, runOpts, nil, false)
+	if err != nil {
+		return "", err
+	}
+	return resolved.ID, nil
+}
+
+func (b *omnigentBackend) resolveAgent(
+	ctx context.Context,
+	cfg omnigentEndpointConfig,
+	runOpts omnigentRunOptions,
+	candidateHosts []omnigentHost,
+	filterByHosts bool,
+) (omnigentAgentSummary, error) {
+	if runOpts.agentID != "" {
+		// When host auto-selection is active and multiple hosts exist (or a host
+		// reports readiness), opportunistically look up the agent's harness without
+		// failing if /v1/agents is unavailable on minimal/mock servers.
+		if filterByHosts && runOpts.hostID == "" && len(candidateHosts) > 0 {
+			if agents, err := b.listAgents(ctx, cfg); err == nil {
+				for _, a := range agents {
+					if a.ID == runOpts.agentID {
+						return a, nil
+					}
+				}
+			}
+		}
+		return omnigentAgentSummary{ID: runOpts.agentID}, nil
+	}
+
+	agents, err := b.listAgents(ctx, cfg)
+	if err != nil {
+		return omnigentAgentSummary{}, err
+	}
+
+	targetName := runOpts.agentName
 	if targetName != "" {
-		return "", fmt.Errorf("omnigent backend: agent %q not found on %s", targetName, cfg.endpoint)
+		for _, a := range agents {
+			if a.Name == targetName && a.ID != "" {
+				return a, nil
+			}
+		}
+		return omnigentAgentSummary{}, fmt.Errorf("omnigent backend: agent %q not found on %s", targetName, cfg.endpoint)
 	}
-	if firstAgentID != "" {
-		return firstAgentID, nil
+
+	// No explicit agent requested: when external host readiness is available,
+	// pick the first agent whose harness is ready on an eligible online host
+	// rather than blindly picking a server-seeded agent whose CLI is missing.
+	if filterByHosts && len(candidateHosts) > 0 {
+		for _, a := range agents {
+			if a.ID == "" {
+				continue
+			}
+			if _, ok, _ := firstReadyHostForHarness(candidateHosts, a.Harness); ok {
+				return a, nil
+			}
+		}
+		return omnigentAgentSummary{}, fmt.Errorf(
+			"omnigent backend: no runnable agent available on online hosts at %s (configure a harness on the host or set %s)",
+			cfg.endpoint, omnigentEnvAgentName,
+		)
 	}
-	return "", fmt.Errorf("omnigent backend: no agents registered on %s (set %s or %s)", cfg.endpoint, omnigentEnvAgentID, omnigentEnvAgentName)
+
+	for _, a := range agents {
+		if a.ID != "" {
+			return a, nil
+		}
+	}
+	return omnigentAgentSummary{}, fmt.Errorf("omnigent backend: no agents registered on %s (set %s or %s)", cfg.endpoint, omnigentEnvAgentID, omnigentEnvAgentName)
 }
 
 func (b *omnigentBackend) attachSessionPolicies(ctx context.Context, cfg omnigentEndpointConfig, sessionID string, runOpts omnigentRunOptions) error {
@@ -925,10 +1128,13 @@ func (b *omnigentBackend) doJSON(ctx context.Context, cfg omnigentEndpointConfig
 	return nil
 }
 
-// discoverOmnigentCatalog queries GET /v1/agents on the configured Omnigent
-// server and surfaces registered agents as selectable `agent:<name>` entries
-// in Multica's model picker. Degrades cleanly to an empty catalog if the server
-// is not configured or temporarily unreachable.
+// discoverOmnigentCatalog queries GET /v1/agents (and GET /v1/hosts for
+// external-host mode) on the configured Omnigent server and surfaces runnable
+// registered agents as selectable `agent:<name>` entries in Multica's model
+// picker. Agents whose harness is reported unavailable on all eligible online
+// external hosts (e.g. `binary-missing`, `needs-auth`, `false`) are filtered
+// out so users only see runnable options. Degrades cleanly to an empty catalog
+// if the server is not configured or temporarily unreachable.
 func discoverOmnigentCatalog(ctx context.Context) Catalog {
 	cfg, err := resolveOmnigentConfig()
 	if err != nil {
@@ -938,25 +1144,55 @@ func discoverOmnigentCatalog(ctx context.Context) Catalog {
 	defer cancel()
 
 	b := &omnigentBackend{}
-	var list omnigentAgentListResponse
-	if err := b.doJSON(probeCtx, cfg, http.MethodGet, "/v1/agents?limit=100", nil, &list); err != nil {
+	agents, err := b.listAgents(probeCtx, cfg)
+	if err != nil {
 		return Catalog{Models: []Model{}}
 	}
-	models := make([]Model, 0, len(list.Data))
-	for i, a := range list.Data {
+
+	var (
+		candidateHosts []omnigentHost
+		filterByHosts  bool
+	)
+	if cfg.defaultHostType != "managed" {
+		if hosts, supported, hostsErr := b.listHosts(probeCtx, cfg); hostsErr == nil && supported {
+			filterByHosts = true
+			candidateHosts = selectCandidateExternalHosts(hosts, cfg.defaultHostID)
+			if len(candidateHosts) == 0 {
+				return Catalog{Models: []Model{}}
+			}
+		}
+	}
+
+	models := make([]Model, 0, len(agents))
+	defaultIdx := -1
+	for _, a := range agents {
 		if strings.TrimSpace(a.Name) == "" {
 			continue
+		}
+		if filterByHosts {
+			if _, ok, _ := firstReadyHostForHarness(candidateHosts, a.Harness); !ok {
+				continue
+			}
 		}
 		label := a.Name
 		if a.Harness != "" {
 			label = fmt.Sprintf("%s (%s)", a.Name, a.Harness)
 		}
+		if (cfg.defaultAgentID != "" && a.ID == cfg.defaultAgentID) ||
+			(cfg.defaultAgentName != "" && a.Name == cfg.defaultAgentName) {
+			defaultIdx = len(models)
+		}
 		models = append(models, Model{
 			ID:       "agent:" + a.Name,
 			Label:    label,
 			Provider: "omnigent",
-			Default:  i == 0,
 		})
+	}
+	if len(models) > 0 {
+		if defaultIdx < 0 {
+			defaultIdx = 0
+		}
+		models[defaultIdx].Default = true
 	}
 	return Catalog{Models: models}
 }

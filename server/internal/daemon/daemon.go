@@ -1409,6 +1409,11 @@ func (d *Daemon) resolveAgentLaunchTarget(ctx context.Context, provider string, 
 // swallowed: not launching it is right, but it is also the whole verdict a
 // registration round needs to take the provider's runtimes offline.
 func (d *Daemon) healAgentPath(ctx context.Context, provider, command string) healOutcome {
+	// Remote HTTP runtimes (omnigent, museapp) have no local CLI binary; never
+	// try to LookPath or --version a local executable for them.
+	if provider == "omnigent" || provider == "museapp" {
+		return healOutcome{}
+	}
 	// Re-check the cache: a predecessor under the same singleflight key may have
 	// already populated it, or a prior heal completed between the read above and
 	// entering here.

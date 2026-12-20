@@ -595,6 +595,202 @@ func TestOmnigentDiscoverCatalog(t *testing.T) {
 	}
 }
 
+func TestOmnigentDiscoverCatalogFiltersUnreadyHarnesses(t *testing.T) {
+	var hostsPayload []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/agents":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "ag_genie", "name": "genie", "harness": "genie"},
+					{"id": "ag_jcode", "name": "jcode", "harness": "jcode"},
+					{"id": "ag_agy_oauth", "name": "antigravity", "harness": "antigravity"},
+					{"id": "ag_claude", "name": "claude-native-ui", "harness": "claude-native"},
+					{"id": "ag_polly", "name": "polly", "harness": "claude-sdk"},
+					{"id": "ag_gene", "name": "gene", "harness": nil},
+				},
+				"has_more": false,
+			})
+		case "/v1/hosts":
+			_ = json.NewEncoder(w).Encode(map[string]any{"hosts": hostsPayload})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_OMNIGENT_ENDPOINT", srv.URL)
+
+	// 1. With one online host, only agents whose harness is ready (or null) appear.
+	hostsPayload = []map[string]any{
+		{
+			"host_id": "host_offline",
+			"name":    "offline-box",
+			"status":  "offline",
+			"configured_harnesses": map[string]any{
+				"genie": true,
+			},
+		},
+		{
+			"host_id": "host_local",
+			"name":    "macbook.local",
+			"status":  "online",
+			"configured_harnesses": map[string]any{
+				"genie":         "binary-missing",
+				"jcode":         false,
+				"antigravity":   "needs-auth",
+				"claude-native": true,
+				"claude-sdk":    true,
+			},
+		},
+	}
+
+	cat, err := ListModels(context.Background(), "omnigent", Command{})
+	if err != nil {
+		t.Fatalf("ListModels(omnigent): %v", err)
+	}
+	if len(cat.Models) != 3 {
+		t.Fatalf("got %d models (%+v), want 3 runnable models", len(cat.Models), cat.Models)
+	}
+	wantIDs := []string{"agent:claude-native-ui", "agent:polly", "agent:gene"}
+	for i, want := range wantIDs {
+		if cat.Models[i].ID != want {
+			t.Fatalf("model[%d].ID = %q, want %q", i, cat.Models[i].ID, want)
+		}
+	}
+	if !cat.Models[0].Default || cat.Models[1].Default || cat.Models[2].Default {
+		t.Fatalf("expected only first runnable model to be default, got %+v", cat.Models)
+	}
+
+	// 2. When no external hosts are online, catalog degrades to empty.
+	hostsPayload = []map[string]any{
+		{"host_id": "host_offline", "name": "offline-box", "status": "offline"},
+	}
+	catEmpty, err := ListModels(context.Background(), "omnigent", Command{})
+	if err != nil {
+		t.Fatalf("ListModels(omnigent) offline hosts: %v", err)
+	}
+	if len(catEmpty.Models) != 0 {
+		t.Fatalf("expected empty catalog when no hosts are online, got %+v", catEmpty.Models)
+	}
+}
+
+func TestOmnigentExecuteAutoSelectsRunnableAgentAndExternalHost(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		createdBody map[string]any
+		hosts       []map[string]any
+	)
+	hosts = []map[string]any{
+		{
+			"host_id": "host_offline",
+			"name":    "offline",
+			"status":  "offline",
+			"configured_harnesses": map[string]any{
+				"genie": true,
+			},
+		},
+		{
+			"host_id": "host_online_1",
+			"name":    "macbook.local",
+			"status":  "online",
+			"configured_harnesses": map[string]any{
+				"genie":         "binary-missing",
+				"claude-native": true,
+			},
+		},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/hosts":
+			mu.Lock()
+			h := hosts
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"hosts": h})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/agents":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "ag_genie", "name": "genie", "harness": "genie"},
+					{"id": "ag_claude", "name": "claude-native-ui", "harness": "claude-native"},
+				},
+				"has_more": false,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sessions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			createdBody = body
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":       "conv_auto_1",
+				"agent_id": body["agent_id"],
+				"host_id":  body["host_id"],
+				"status":   "idle",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions/conv_auto_1/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			flusher := w.(http.Flusher)
+			flusher.Flush()
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", `{"type":"response.output_text.delta","delta":"hello from local host"}`)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", `{"type":"response.completed","response":{"id":"r1","status":"completed"}}`)
+			flusher.Flush()
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sessions/conv_auto_1/events":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"queued": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions/conv_auto_1":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "conv_auto_1", "status": "idle"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_OMNIGENT_ENDPOINT", srv.URL)
+
+	b := &omnigentBackend{}
+
+	// 1. Unspecified model & host_id auto-picks runnable claude-native-ui + host_online_1.
+	sess, err := b.Execute(context.Background(), "say hi", ExecOptions{Cwd: "/tmp/work"})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	for range sess.Messages {
+	}
+	res := <-sess.Result
+	if res.Status != "completed" || res.Output != "hello from local host" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	mu.Lock()
+	gotAgent, _ := createdBody["agent_id"].(string)
+	gotHost, _ := createdBody["host_id"].(string)
+	gotHostType, _ := createdBody["host_type"].(string)
+	mu.Unlock()
+	if gotAgent != "ag_claude" || gotHost != "host_online_1" || gotHostType != "external" {
+		t.Fatalf("created session = agent_id:%q host_id:%q host_type:%q, want ag_claude / host_online_1 / external",
+			gotAgent, gotHost, gotHostType)
+	}
+
+	// 2. Explicitly picking an unready agent returns a clear error instead of 503.
+	if _, err := b.Execute(context.Background(), "say hi", ExecOptions{Model: "agent:genie"}); err == nil || !strings.Contains(err.Error(), "binary-missing") {
+		t.Fatalf("expected binary-missing error for agent:genie, got %v", err)
+	}
+
+	// 3. No online hosts returns a clear error instead of creating an unbound session.
+	mu.Lock()
+	hosts = []map[string]any{{"host_id": "host_offline", "name": "offline", "status": "offline"}}
+	mu.Unlock()
+	if _, err := b.Execute(context.Background(), "say hi", ExecOptions{}); err == nil || !strings.Contains(err.Error(), "no online external host") {
+		t.Fatalf("expected no online external host error, got %v", err)
+	}
+}
+
 // TestOmnigentHighConcurrencyFanOut verifies 200 concurrent Omnigent executions
 // complete cleanly with zero data races under `go test -race`.
 func TestOmnigentHighConcurrencyFanOut(t *testing.T) {
